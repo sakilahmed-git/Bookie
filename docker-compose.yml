@@ -1,22 +1,21 @@
 services:
   backend:
-    build:
-      context: ./backend
+    build: ./backend
     environment:
       BOOKIE_CORS_ORIGINS: ${BOOKIE_CORS_ORIGINS:-http://localhost:3000}
-      BOOKIE_LLM_PROVIDER: ${BOOKIE_LLM_PROVIDER:-openai-compatible}
       BOOKIE_LLM_API_KEY: ${BOOKIE_LLM_API_KEY:-}
-      BOOKIE_LLM_MODEL: ${BOOKIE_LLM_MODEL:-gpt-4o-mini}
       BOOKIE_LLM_BASE_URL: ${BOOKIE_LLM_BASE_URL:-https://api.openai.com/v1}
-      BOOKIE_LLM_TIMEOUT: ${BOOKIE_LLM_TIMEOUT:-25}
+      BOOKIE_LLM_MODEL: ${BOOKIE_LLM_MODEL:-gpt-4o-mini}
+    volumes:
+      - bookie-data:/data
     ports:
       - "8000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 15s
       timeout: 5s
-      retries: 5
-      start_period: 45s
+      retries: 6
+      start_period: 40s
     restart: unless-stopped
 
   frontend:
@@ -30,3 +29,6 @@ services:
     ports:
       - "3000:3000"
     restart: unless-stopped
+
+volumes:
+  bookie-data:

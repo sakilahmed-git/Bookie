@@ -1,75 +1,46 @@
-# Bookie — System Architecture
+# Architecture
 
-## Product boundaries
+```
+Browser (Next.js 15, client components, Tailwind, SVG charts)
+   │  fetch JSON / multipart            NEXT_PUBLIC_API_URL
+   ▼
+FastAPI  (api.py routes · main.py app/CORS/headers)
+   ├─ services/ingest.py   extract → clean → chunk → NLP analysis → persist   (runs as a background task)
+   ├─ services/indexes.py  cached TF-IDF indexes per document / whole library
+   ├─ services/mastery.py  per-concept mastery, readiness, adaptive study plan
+   ├─ services/srs.py      SM-2 style scheduler
+   ├─ nlp/document_loader  PDF (per page, header/footer removal) · DOCX (headings, lists, tables) · TXT/MD
+   ├─ nlp/chunker          heading/page-aware chunks (~900 chars)
+   ├─ nlp/engine           spaCy tagger+NER → POS-pattern concept phrases → TF-IDF-style ranking
+   ├─ nlp/retrieval        TF-IDF (stemmed unigrams+bigrams) + cosine, sentence-level re-ranking
+   ├─ nlp/study            notes · flashcards · MCQs (extractive, optional LLM with grounding check)
+   ├─ nlp/tutor            retrieve → answer from passages → cite → abstain if nothing relevant
+   └─ nlp/llm              optional OpenAI-compatible client (settings in DB, env fallback)
+   ▼
+SQLite (backend/data/bookie.db, WAL)  +  backend/data/uploads/<uuid>.<ext>
+```
 
-- **Next.js frontend:** responsive workspace, source editor, analysis views, document import, study activities, and tutor conversation.
-- **FastAPI service:** request validation, upload limits, API contracts, and orchestration.
-- **Document loader:** in-memory extraction for TXT, Markdown, PDF, and DOCX.
-- **Language analysis engine:** spaCy annotations and scikit-learn TF-IDF keyword extraction.
-- **Study pack builder:** extractive revision notes, source-grounded flashcards, and fill-in-the-blank questions.
-- **Source tutor:** lexical retrieval over source sentences, with an optional server-side OpenAI-compatible chat completion provider.
+## Processing a document
+1. `POST /api/documents` validates extension, size and duplicates (SHA-256), stores the file under a random name, returns immediately with `status: processing`.
+2. A background task extracts text, splits into chunks (keeping heading + page), runs spaCy over a bounded sample (600k chars) to find key phrases/entities, merges terms the document explicitly defines ("X is …"), and stores everything.
+3. The UI polls the library until the document is `ready` or `failed` (with a human-readable reason).
 
-## Current flows
+## Tables
+`documents`, `chunks`, `notes`, `flashcards` (SM-2 state), `quizzes`, `quiz_attempts`, `reviews`, `study_sessions`, `tutor_messages`, `settings`.
 
-### Document ingestion
-~~~text
-Browser file
-  | multipart/form-data
-  v
-FastAPI upload endpoint
-  | 10 MB guard
-  v
-In-memory format parser (TXT / MD / PDF / DOCX)
-  | maximum 50,000 extracted characters
-  v
-Source editor in the browser
-~~~
+## API (all under `/api`; interactive docs at `/docs`)
+| Area | Endpoints |
+|---|---|
+| Documents | `POST/GET /documents`, `GET/PATCH/DELETE /documents/{id}`, `/documents/{id}/chunks`, `/file`, `/search`, `GET /search` |
+| Notes | `GET/POST /documents/{id}/notes` |
+| Flashcards | `GET/POST /documents/{id}/flashcards`, `GET /flashcards/due`, `POST /flashcards/{id}/review`, `DELETE /flashcards/{id}` |
+| Quizzes | `POST/GET /documents/{id}/quizzes`, `POST /quizzes/{id}/submit` |
+| Tutor | `POST /tutor`, `GET/DELETE /tutor/history` |
+| Mastery & exams | `GET /documents/{id}/mastery`, `POST /documents/{id}/drill`, `POST/GET /exams`, `GET/DELETE /exams/{id}` |
+| Progress | `POST /sessions`, `GET /progress`, `GET /dashboard` |
+| Settings | `GET/PUT /settings`, `POST /settings/test` |
+| Utilities | `POST /v1/analyze`, `POST /v1/documents/extract` (kept from the original project) |
 
-### Understand and study
-~~~text
-Source text
-  |-- POST /api/v1/analyze --> language analysis --> source insights
-  |
-  `-- POST /api/v1/study ----> source analysis --> notes / flashcards / quiz
-~~~
-
-### Ask Bookie
-~~~text
-Question + source + bounded conversation history
-  |
-  v
-TF-IDF sentence retrieval
-  |
-  +--> no relevant evidence --> transparent decline
-  |
-  `--> relevant passages --> optional LLM explanation --> answer + evidence
-~~~
-
-## API
-
-- GET / — service identity
-- GET /health — model and tutor configuration status
-- POST /api/v1/analyze — inspect text
-- POST /api/v1/documents/extract — extract text from an uploaded file
-- POST /api/v1/study — generate a source-grounded study pack
-- POST /api/v1/tutor — ask a question about the supplied source
-
-## Trust and operational boundaries
-
-- Uploaded bytes are read in memory and are not persisted by the extraction route.
-- Upload size is capped at 10 MB; extracted text is capped at 50,000 characters.
-- Scanned PDFs are not OCR-processed.
-- Retrieval uses TF-IDF lexical similarity, not transformer embeddings.
-- Study content is extractive or template-based and should be checked against the source.
-- An optional LLM may produce mistaken or incomplete explanations even when supplied with retrieved passages.
-- API keys belong on the backend only; never expose them through frontend environment variables.
-- The current CORS configuration is local-development oriented and must be deliberately configured for deployment.
-
-## Planned evolution
-
-1. Add a user-controlled, persistent document library.
-2. Improve retrieval with evaluated semantic search and passage-level citations.
-3. Improve question quality and adaptive revision using human-reviewed evaluation sets.
-4. Add OCR and accessible exports.
-5. Add authentication, cross-device progress, and collaboration.
-6. Add deployment automation, observability, rate limiting, and security review.
+## Security measures
+Extension allow-list + magic-byte/zip validation, upload size cap, DOCX decompressed-size cap (zip-bomb guard), PDF page cap, random stored file names (no path traversal), `nosniff` + `Content-Disposition` on file downloads, CORS restricted to configured origins, API key never returned (masked hint only), prompt-injection-aware tutor prompt (document text is data), SQL via parameters only.
+**Not included:** authentication, rate limiting, encryption at rest.

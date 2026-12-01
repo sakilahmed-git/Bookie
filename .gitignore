@@ -18,3 +18,8 @@ datasets/
 .idea/
 .DS_Store
 Thumbs.db
+
+backend/data/
+*.db
+*.db-wal
+*.db-shm
